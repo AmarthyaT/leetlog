@@ -1,70 +1,203 @@
-'use client'
-export const dynamic = 'force-dynamic'
-import { createClient } from '@/lib/supabase/client'
-import { useState } from 'react'
-import Link from 'next/link'
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ArrowRight, Brain, Sparkles, Timer } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
 
 export default function LoginPage() {
-  const [loading, setLoading] = useState(false)
-  const [email, setEmail] = useState('')
-  const [sent, setSent] = useState(false)
-  const supabase = createClient()
+  const router = useRouter();
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
-  async function signInWithGoogle() {
-    setLoading(true)
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${location.origin}/auth/callback` },
-    })
-  }
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoading(true);
+    setMessage(null);
 
-  async function signInWithEmail() {
-    if (!email) return
-    setLoading(true)
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: `${location.origin}/auth/callback` },
-    })
-    setLoading(false)
-    if (!error) setSent(true)
+    const supabase = createClient();
+    const result =
+      mode === 'signin'
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({
+            email,
+            password,
+            options: { emailRedirectTo: window.location.origin + '/auth/callback' },
+          });
+
+    if (result.error) {
+      setMessage(result.error.message);
+      setLoading(false);
+      return;
+    }
+
+    if (mode === 'signup' && !result.data.session) {
+      setMessage('Check your email to confirm your account, then sign in.');
+      setLoading(false);
+      return;
+    }
+
+    router.replace('/dashboard');
+    router.refresh();
   }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0a0a0a', padding: 24 }}>
-      <div style={{ width: '100%', maxWidth: 400 }}>
-        <Link href="/" style={{ display: 'block', textAlign: 'center', color: '#6366f1', fontWeight: 700, fontSize: 20, textDecoration: 'none', marginBottom: 32 }}>⚡ LeetLog</Link>
-        <div style={{ background: '#111111', border: '1px solid #2a2a2a', borderRadius: 16, padding: 32 }}>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 8px', textAlign: 'center' }}>Welcome back</h1>
-          <p style={{ color: '#71717a', fontSize: 14, textAlign: 'center', margin: '0 0 28px' }}>Sign in to your LeetLog account</p>
+    <main className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
+      <section className="relative hidden flex-col justify-between overflow-hidden border-r border-white/[0.06] p-12 lg:flex">
+        <div className="pointer-events-none absolute -left-24 top-1/3 h-[420px] w-[420px] rounded-full bg-indigo-500/20 blur-[120px]" />
+        <div className="pointer-events-none absolute -bottom-32 right-0 h-[380px] w-[380px] rounded-full bg-fuchsia-500/10 blur-[120px]" />
 
-          {sent ? (
-            <div style={{ textAlign: 'center', padding: '20px 0' }}>
-              <div style={{ fontSize: 40, marginBottom: 16 }}>📧</div>
-              <p style={{ fontWeight: 600, marginBottom: 8 }}>Check your email</p>
-              <p style={{ color: '#71717a', fontSize: 14 }}>We sent a magic link to <strong style={{ color: '#fafafa' }}>{email}</strong></p>
-            </div>
-          ) : (
-            <>
-              <button onClick={signInWithGoogle} disabled={loading} style={{ width: '100%', background: '#1a1a1a', border: '1px solid #2a2a2a', borderRadius: 10, padding: '12px 20px', color: '#fafafa', fontWeight: 600, fontSize: 15, cursor: 'pointer', marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-                <svg width="18" height="18" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-                Continue with Google
-              </button>
+        <Link href="/" className="relative flex items-center gap-2.5">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 via-violet-500 to-fuchsia-500 text-white">
+            <Sparkles className="h-4 w-4" strokeWidth={2.2} />
+          </span>
+          <span className="text-base font-semibold tracking-tight text-white">
+            Leet<span className="text-white/50">Log</span>
+          </span>
+        </Link>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '20px 0' }}>
-                <div style={{ flex: 1, height: 1, background: '#2a2a2a' }} />
-                <span style={{ color: '#71717a', fontSize: 12 }}>or</span>
-                <div style={{ flex: 1, height: 1, background: '#2a2a2a' }} />
-              </div>
+        <div className="relative max-w-md">
+          <h1 className="text-balance text-4xl font-semibold leading-[1.1] tracking-tight text-white">
+            Stop forgetting the problems you already solved.
+          </h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-white/45">
+            LeetLog reads your accepted LeetCode submissions and turns each one into a compact
+            revision card — pattern, intuition, complexity and gotchas, scheduled with FSRS.
+          </p>
 
-              <input type="email" placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && signInWithEmail()} style={{ marginBottom: 12 }} />
-              <button onClick={signInWithEmail} disabled={loading || !email} className="btn-primary" style={{ width: '100%' }}>
-                {loading ? 'Sending…' : 'Send magic link'}
-              </button>
-            </>
-          )}
+          <div className="mt-10 space-y-4">
+            <Feature
+              icon={<Brain className="h-4 w-4" strokeWidth={2} />}
+              title="Recall, not re-read"
+              body="Each card hides the answer until you have tried to reconstruct it."
+            />
+            <Feature
+              icon={<Timer className="h-4 w-4" strokeWidth={2} />}
+              title="Spaced automatically"
+              body="FSRS decides when a card is worth your time again."
+            />
+          </div>
         </div>
-        <p style={{ color: '#71717a', fontSize: 12, textAlign: 'center', marginTop: 20 }}>Free forever. No credit card.</p>
+
+        <p className="relative text-xs text-white/25">
+          Works with any public LeetCode profile.
+        </p>
+      </section>
+
+      <section className="flex items-center justify-center px-4 py-12 sm:px-8">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 via-violet-500 to-fuchsia-500 text-white">
+              <Sparkles className="h-4 w-4" strokeWidth={2.2} />
+            </span>
+            <span className="text-base font-semibold tracking-tight text-white">
+              Leet<span className="text-white/50">Log</span>
+            </span>
+          </div>
+
+          <div className="panel p-6 sm:p-8">
+            <h2 className="text-xl font-semibold tracking-tight text-white">
+              {mode === 'signin' ? 'Welcome back' : 'Create your account'}
+            </h2>
+            <p className="mt-1.5 text-sm text-white/40">
+              {mode === 'signin'
+                ? 'Sign in to open your review queue.'
+                : 'Start turning solved problems into memory.'}
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+              <label className="block">
+                <span className="label mb-1.5 block">Email</span>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="field"
+                  placeholder="you@example.com"
+                />
+              </label>
+
+              <label className="block">
+                <span className="label mb-1.5 block">Password</span>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="field"
+                  placeholder="At least 6 characters"
+                />
+              </label>
+
+              {message && (
+                <p className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
+                  {message}
+                </p>
+              )}
+
+              <button type="submit" disabled={loading} className="btn-primary w-full">
+                {loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+                {!loading && <ArrowRight className="h-4 w-4" strokeWidth={2.2} />}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'signin' ? 'signup' : 'signin');
+                setMessage(null);
+              }}
+              className="mt-5 w-full text-center text-sm text-white/40 transition hover:text-white/70"
+            >
+              {mode === 'signin' ? (
+                <>
+                  No account yet? <span className="text-indigo-300">Sign up</span>
+                </>
+              ) : (
+                <>
+                  Already have an account? <span className="text-indigo-300">Sign in</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <p className="mt-6 text-center text-xs text-white/25">
+            <Link href="/" className="transition hover:text-white/50">
+              ← Back to home
+            </Link>
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Feature({
+  icon,
+  title,
+  body,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  body: string;
+}) {
+  return (
+    <div className="flex gap-3">
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-indigo-300">
+        {icon}
+      </span>
+      <div>
+        <p className="text-sm font-medium text-white/85">{title}</p>
+        <p className="text-[13px] leading-relaxed text-white/40">{body}</p>
       </div>
     </div>
-  )
+  );
 }

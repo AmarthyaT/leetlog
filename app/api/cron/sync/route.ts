@@ -1,80 +1,71 @@
-import { createServiceClient } from '@/lib/supabase/server'
-import { getRecentAccepted, getProblemDetail } from '@/lib/leetcode'
-import { NextResponse } from 'next/server'
+﻿import { NextResponse } from 'next/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { isAuthorizedInternalRequest } from '@/lib/internal-auth';
+import { syncProfile, triggerCardGeneration } from '@/lib/sync';
 
-export const maxDuration = 60
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
-export async function GET(req: Request) {
-  // Verify cron secret
-  const authHeader = req.headers.get('authorization')
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+export async function GET(request: Request) {
+  if (!isAuthorizedInternalRequest(request)) {
+    return new Response('Unauthorized', { status: 401 });
   }
 
-  const service = createServiceClient()
-  const { data: profiles } = await service
+  const supabase = createAdminClient();
+
+  const { data: profiles, error: profileError } = await supabase
     .from('profiles')
-    .select('id, leetcode_username, groq_api_key, last_submission_timestamp')
+    .select('id, leetcode_username, last_submission_id')
     .not('leetcode_username', 'is', null)
+    .limit(50);
 
-  if (!profiles?.length) return NextResponse.json({ processed: 0 })
+  if (profileError || !profiles) {
+    return NextResponse.json({ error: profileError?.message }, { status: 500 });
+  }
 
-  let totalImported = 0
+  let processed = 0;
+  let newCards = 0;
+  let skipped = 0;
+  let missingCode = 0;
+  const failures: { username: string; message: string }[] = [];
 
   for (const profile of profiles) {
+    const username = profile.leetcode_username ?? 'unknown';
     try {
-      const submissions = await getRecentAccepted(profile.leetcode_username, 20)
-      const lastTs = profile.last_submission_timestamp ?? 0
-      const newSubs = submissions.filter((s: { timestamp: string }) => parseInt(s.timestamp) > lastTs)
-
-      for (const sub of newSubs.reverse()) {
-        try {
-          const detail = await getProblemDetail(sub.titleSlug)
-          const card = {
-            user_id: profile.id,
-            problem_id: parseInt(detail.questionId),
-            problem_title: detail.title,
-            problem_slug: detail.titleSlug,
-            difficulty: detail.difficulty,
-            lc_topic_tags: detail.topicTags.map((t: { name: string }) => t.name),
-            language: sub.lang,
-            submission_timestamp: parseInt(sub.timestamp),
-            card_status: 'pending',
-          }
-
-          const { data: inserted } = await service
-            .from('cards')
-            .upsert(card, { onConflict: 'user_id,problem_id', ignoreDuplicates: true })
-            .select()
-            .single()
-
-          if (inserted) {
-            totalImported++
-            await fetch(`${process.env.NEXT_PUBLIC_APP_URL}/api/generate-card`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ cardId: inserted.id, userId: profile.id }),
-            })
-          }
-          await new Promise(r => setTimeout(r, 300))
-        } catch (e) {
-          console.error('Problem import error:', sub.titleSlug, e)
-        }
-      }
-
-      if (newSubs.length > 0) {
-        const maxTs = Math.max(...newSubs.map((s: { timestamp: string }) => parseInt(s.timestamp)))
-        await service.from('profiles').update({
-          last_sync_at: new Date().toISOString(),
-          last_submission_timestamp: maxTs,
-        }).eq('id', profile.id)
-      }
-
-      await new Promise(r => setTimeout(r, 500)) // rate limit between users
-    } catch (e) {
-      console.error('User sync error:', profile.id, e)
+      const result = await syncProfile(supabase, profile);
+      processed += 1;
+      newCards += result.newCards;
+      skipped += result.skipped;
+      missingCode += result.missingCode;
+      failures.push(...result.failures.map((failure) => ({ username, message: failure.message })));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push({ username, message });
+      console.error('Failed to sync for ' + username, error);
     }
   }
 
-  return NextResponse.json({ processed: profiles.length, imported: totalImported })
+  // Re-run generation for cards whose webhook was dropped, or whose Groq call
+  // failed. Only touch cards older than 5 minutes so fresh work is not duplicated.
+  const retryCutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const { data: retryCards } = await supabase
+    .from('cards')
+    .select('id')
+    .in('card_status', ['pending', 'failed'])
+    .lt('created_at', retryCutoff)
+    .limit(10);
+
+  for (const card of retryCards || []) {
+    triggerCardGeneration(card.id);
+  }
+
+  return NextResponse.json({
+    processed,
+    newCards,
+    skipped,
+    missingCode,
+    retried: retryCards?.length || 0,
+    ...(failures.length > 0 ? { failures } : {}),
+  });
 }
